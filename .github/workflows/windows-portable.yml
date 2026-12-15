@@ -1,10 +1,11 @@
 name: Windows Portable
 
-# Builds a self-contained, portable Windows x64 zip of the bare
-# `zorite.exe` (no installer). zorite.exe is fully self-contained:
-# icons, fonts, cursors, and the i18n catalogs are all embedded at
-# compile time (`include_*` / rust_i18n), and runtime `fs` writes go
-# to the user data dir — so a portable package is the exe alone.
+# Builds a self-contained, portable Windows x64 zip of `zorite.exe` plus
+# the `Zorite.portable` marker that makes the app keep its data beside the
+# executable. zorite.exe is fully self-contained: icons, fonts, cursors, and
+# the i18n catalogs are all embedded at compile time (`include_*` /
+# rust_i18n), and runtime `fs` writes go to the user data dir — so the
+# package is the exe and one empty marker file.
 #
 # Triggered on every push to main and on demand via the Actions UI.
 on:
@@ -63,12 +64,20 @@ jobs:
       - name: Pre-fetch dependencies
         run: cargo fetch --locked
 
+      # `cargo build` doesn't compile `#[cfg(test)]` code — without this
+      # step, test code that fails to compile would only surface later,
+      # for whoever runs `cargo test` next. `--all-targets` covers the
+      # test targets too; it type-checks without linking or running.
+      # `--locked` keeps the lockfile untouched, like the sibling steps.
+      - name: Check all targets (incl. tests)
+        run: cargo check --workspace --all-targets --locked
+
       # Windows needs nothing extra: gpui links the Windows SDK
       # DirectX libs and rusqlite compiles bundled SQLite via cc.
       - name: Build release exe
         run: cargo build --release --locked
 
-      # The portable package is the exe alone, so the "no missing
+      # The portable package is the exe plus the marker, so the "no missing
       # files" check is: the binary must exist and be a plausible size
       # (the app is tens of MB; anything under 1 MB is not a real build).
       - name: Verify binary
@@ -92,8 +101,12 @@ jobs:
         shell: pwsh
         run: |
           New-Item -ItemType Directory -Force release-artifacts | Out-Null
+          # The marker that makes this a portable install: with it next to
+          # the exe, Zorite keeps its data beside the exe instead of in the
+          # OS profile. Zero bytes — its presence is the whole signal.
+          New-Item -ItemType File -Force release-artifacts/Zorite.portable | Out-Null
           Compress-Archive `
-            -Path "target/release/zorite.exe" `
+            -Path "target/release/zorite.exe", "release-artifacts/Zorite.portable" `
             -DestinationPath "release-artifacts/Zorite-Windows-x64-portable.zip"
 
       # Re-open the zip and assert its contents, so the artifact can't
@@ -105,20 +118,23 @@ jobs:
           $zipPath = "release-artifacts/Zorite-Windows-x64-portable.zip"
           $zip = [System.IO.Compression.ZipFile]::OpenRead($zipPath)
           try {
-            if ($zip.Entries.Count -ne 1) {
-              Write-Host "::error::zip contains $($zip.Entries.Count) entries, expected exactly 1 (zorite.exe)"
+            if ($zip.Entries.Count -ne 2) {
+              Write-Host "::error::zip contains $($zip.Entries.Count) entries, expected 2 (zorite.exe + Zorite.portable)"
               exit 1
             }
-            $entry = $zip.Entries[0]
-            if ($entry.FullName -ne 'zorite.exe') {
-              Write-Host "::error::unexpected zip entry: $($entry.FullName), expected zorite.exe"
+            $names = $zip.Entries | ForEach-Object { $_.FullName }
+            foreach ($expected in @('zorite.exe', 'Zorite.portable')) {
+              if ($names -notcontains $expected) {
+                Write-Host "::error::missing zip entry: $expected (has: $($names -join ', '))"
+                exit 1
+              }
+            }
+            $exe = $zip.Entries | Where-Object { $_.FullName -eq 'zorite.exe' }
+            if ($exe.Length -lt 1MB) {
+              Write-Host "::error::zorite.exe inside zip is only $($exe.Length) bytes — suspiciously small"
               exit 1
             }
-            if ($entry.Length -lt 1MB) {
-              Write-Host "::error::zorite.exe inside zip is only $($entry.Length) bytes — suspiciously small"
-              exit 1
-            }
-            Write-Host "zip ok: 1 entry (zorite.exe, $($entry.Length) bytes)"
+            Write-Host "zip ok: $($names -join ', ')"
           } finally {
             $zip.Dispose()
           }

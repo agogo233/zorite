@@ -1,6 +1,7 @@
 //! Where Zorite keeps its data. One SQLite file under the platform's
-//! per-user application-data directory, created on first run — or a
-//! user-chosen directory recorded in a small pointer file (see
+//! per-user application-data directory, created on first run — beside the
+//! executable in a portable install (`Zorite.portable` marker next to the
+//! exe) — or a user-chosen directory recorded in a small pointer file (see
 //! [`set_location`]) that stays put even after the data moves elsewhere.
 
 use std::path::{Path, PathBuf};
@@ -16,10 +17,10 @@ use url::Url;
 /// - Windows: `%APPDATA%\zorite`
 /// - Linux:   `$XDG_DATA_HOME/zorite` or `~/.local/share/zorite`
 ///
-/// Also the fixed home of the location-pointer file, so the pointer stays put
-/// even after the data it points to moves. Falls back to the current directory
-/// only if the relevant home / env var is somehow unset.
-fn default_data_dir() -> PathBuf {
+/// Falls back to the current directory only if the relevant home / env var is
+/// somehow unset. A portable install uses a different default — see
+/// [`default_data_dir`].
+fn os_default_data_dir() -> PathBuf {
     #[cfg(target_os = "macos")]
     {
         let home = std::env::var_os("HOME")
@@ -48,10 +49,40 @@ fn default_data_dir() -> PathBuf {
     }
 }
 
+/// The folder holding a portable install, if this is one.
+///
+/// A `Zorite.portable` marker file next to the executable turns the app into
+/// a portable install: its data then lives beside the exe, so the whole
+/// install can be carried on a stick and leaves nothing behind in the OS
+/// profile. Windows-only — on macOS the exe lives inside the `.app` bundle,
+/// where writing next to it would be wrong.
+fn portable_root() -> Option<PathBuf> {
+    #[cfg(target_os = "windows")]
+    {
+        let dir = std::env::current_exe().ok()?.parent()?.to_path_buf();
+        dir.join("Zorite.portable").exists().then_some(dir)
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        None
+    }
+}
+
+/// The active default data directory: beside the executable in a portable
+/// install, the OS default otherwise.
+///
+/// Also the fixed home of the location-pointer file, so the pointer stays put
+/// even after the data it points to moves.
+fn default_data_dir() -> PathBuf {
+    portable_root()
+        .map(|root| root.join("data"))
+        .unwrap_or_else(os_default_data_dir)
+}
+
 /// Resolve the active data directory (no side effects). Precedence:
 /// 1. `ZORITE_DATA` — a full override for throwaway/dev data sets.
 /// 2. The user-chosen directory from the location-pointer file.
-/// 3. The OS default ([`default_data_dir`]).
+/// 3. The active default ([`default_data_dir`]).
 #[cfg_attr(test, allow(dead_code))] // `data_dir` bypasses it under test
 fn resolve_data_dir() -> PathBuf {
     if let Some(dir) = std::env::var_os("ZORITE_DATA") {
@@ -275,7 +306,7 @@ impl Notebook {
     }
 }
 
-/// The pointer file's fixed home — the OS default dir, so it survives the data
+/// The pointer file's fixed home — the active default dir, so it survives the data
 /// being relocated elsewhere.
 fn pointer_path() -> PathBuf {
     default_data_dir().join("data_location.json")
@@ -294,12 +325,12 @@ fn write_pointer(p: &LocationPointer) -> std::io::Result<()> {
     std::fs::write(path, serde_json::to_string_pretty(p).unwrap_or_default())
 }
 
-/// The OS-default data directory (where "reset to default" sends the data).
+/// The active default data directory (where "reset to default" sends the data).
 pub fn default_location() -> PathBuf {
     default_data_dir()
 }
 
-/// Whether the active data dir is the OS default (no user relocation in effect).
+/// Whether the active data dir is the active default (no user relocation in effect).
 pub fn is_default_location() -> bool {
     data_dir() == default_data_dir()
 }
@@ -359,7 +390,7 @@ pub fn set_location(target: &Path) -> std::io::Result<()> {
     })
 }
 
-/// Send the data back to the OS-default location (moving it there on restart).
+/// Send the data back to the active-default location (moving it there on restart).
 pub fn reset_location() -> std::io::Result<()> {
     set_location(&default_data_dir())
 }
@@ -370,7 +401,7 @@ pub fn reset_location() -> std::io::Result<()> {
 // `dir` and relaunching. `ZORITE_DATA` outranks all of it (resolve_data_dir).
 
 /// Read-modify-write the pointer file, preserving whatever fields the closure
-/// doesn't touch. An absent/blank `dir` is seeded with the OS default so a
+/// doesn't touch. An absent/blank `dir` is seeded with the active default so a
 /// registry write never accidentally repoints the data.
 fn update_pointer(f: impl FnOnce(&mut LocationPointer)) -> std::io::Result<()> {
     let mut p = read_pointer().unwrap_or_default();
@@ -548,26 +579,51 @@ impl MigrationProgress {
 /// If a startup data move is scheduled (see [`set_location`]), return its
 /// `(source, target, total_bytes)`. Trivial cases — nothing to move, or the
 /// target already populated — are resolved here by clearing the flag and
-/// returning `None`. Skipped under `ZORITE_DATA`. Must run before the database
-/// is opened (the move can't safely touch an open database, notably on Windows).
+/// returning `None`. A portable install's first run also schedules one: the
+/// move of the previous install's data out of the OS profile. Skipped under
+/// `ZORITE_DATA`. Must run before the database is opened (the move can't
+/// safely touch an open database, notably on Windows).
 pub fn pending_migration() -> Option<(PathBuf, PathBuf, u64)> {
     if std::env::var_os("ZORITE_DATA").is_some() {
         return None;
     }
-    let mut p = read_pointer()?;
-    if p.migrate_from.trim().is_empty() {
-        return None;
+    // A move scheduled through Settings → Location.
+    if let Some(mut p) = read_pointer()
+        && !p.migrate_from.trim().is_empty()
+    {
+        let target = PathBuf::from(p.dir.trim());
+        let source = PathBuf::from(p.migrate_from.trim());
+        // Already populated, or nothing at the source → clear the flag, no move.
+        if target.join("zorite.db").exists() || !source.join("zorite.db").exists() {
+            p.migrate_from.clear();
+            let _ = write_pointer(&p);
+        } else {
+            let total = move_total_bytes(&source);
+            return Some((source, target, total));
+        }
     }
-    let target = PathBuf::from(p.dir.trim());
-    let source = PathBuf::from(p.migrate_from.trim());
-    // Already populated, or nothing at the source → clear the flag, no move.
-    if target.join("zorite.db").exists() || !source.join("zorite.db").exists() {
-        p.migrate_from.clear();
-        let _ = write_pointer(&p);
-        return None;
+    // Portable first run: the install carries a `Zorite.portable` marker, so
+    // its data belongs beside the exe — but the install it replaces kept that
+    // data in the OS profile. Move it over once, so the portable install
+    // opens with the notebook the user already has. Only on a pristine
+    // first launch: the active dir is still the portable default (no
+    // relocation in effect), and neither the data nor the location pointer
+    // exists beside the exe yet; an install that has been used (data or
+    // settings present) never touches the profile copy. Keeping the move to
+    // a first launch also means a failed move settles to the source with no
+    // pointer to rewrite, so the next launch stays in portable mode.
+    if is_default_location() && read_pointer().is_none() {
+        let target = default_data_dir();
+        let source = os_default_data_dir();
+        if target != source
+            && !target.join("zorite.db").exists()
+            && source.join("zorite.db").exists()
+        {
+            let total = move_total_bytes(&source);
+            return Some((source, target, total));
+        }
     }
-    let total = move_total_bytes(&source);
-    Some((source, target, total))
+    None
 }
 
 /// Perform a scheduled move (from [`pending_migration`]), reporting byte
@@ -586,7 +642,7 @@ pub fn run_migration(source: &Path, target: &Path, progress: &MigrationProgress)
 }
 
 /// After a move settles, record `dir` as the location with the move flag
-/// cleared. A pointer at the OS default with no notebook registry is
+/// cleared. A pointer at the active default with no notebook registry is
 /// redundant and is removed instead — but a registry always keeps the file.
 fn settle_pointer(dir: &Path) {
     let Some(mut p) = read_pointer() else { return };
@@ -839,6 +895,14 @@ mod tests {
         .unwrap();
         assert_eq!(new.notebooks.len(), 2);
         assert_eq!(new.notebooks[1].name, "Work");
+    }
+
+    #[test]
+    fn portable_detection_defaults_to_os_default() {
+        // The test binary carries no `Zorite.portable` marker, so no portable
+        // root is detected and the OS default stays the active default.
+        assert!(portable_root().is_none());
+        assert_eq!(default_data_dir(), os_default_data_dir());
     }
 
     #[test]
