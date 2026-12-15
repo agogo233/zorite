@@ -1,0 +1,132 @@
+name: Windows Portable
+
+# Builds a self-contained, portable Windows x64 zip of the bare
+# `zorite.exe` (no installer). zorite.exe is fully self-contained:
+# icons, fonts, cursors, and the i18n catalogs are all embedded at
+# compile time (`include_*` / rust_i18n), and runtime `fs` writes go
+# to the user data dir — so a portable package is the exe alone.
+#
+# Triggered on every push to main and on demand via the Actions UI.
+on:
+  push:
+    branches:
+      - main
+  workflow_dispatch:
+
+# Read-only: the build never writes back to the repo.
+permissions:
+  contents: read
+
+# Queue, don't cancel: an in-flight artifact upload shouldn't be cut
+# short by a re-push to main — the artifact would be half-uploaded.
+concurrency:
+  group: windows-portable-${{ github.ref }}
+  cancel-in-progress: false
+
+# Fetch git deps (notably the large gpui/zed dependency) with the
+# system `git` instead of libgit2 — more robust against the slow /
+# flaky fetches that otherwise surface as cargo-packager's swallowed
+# "no configuration" error. Same choice as release.yml.
+env:
+  CARGO_NET_GIT_FETCH_WITH_CLI: "true"
+
+jobs:
+  build-win64:
+    runs-on: windows-latest
+    steps:
+      # `persist-credentials: false` — this job never pushes.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Setup Rust (stable + x86_64-pc-windows-msvc)
+        # SHA-pinned: the `@stable` branch ref no longer carries the
+        # channel, so `toolchain:` states it explicitly.
+        uses: dtolnay/rust-toolchain@29eef336d9b2848a0b548edc03f92a220660cdb8 # stable
+        with:
+          toolchain: stable
+          targets: x86_64-pc-windows-msvc
+
+      # `shared-key: portable` keeps this build's release-mode cache
+      # separate from CI's debug cache and release.yml's `release`
+      # key. `cache-on-failure: true` preserves the cache when a later
+      # step fails, so a flaky build doesn't force a full cold compile
+      # on the rerun.
+      - name: Cache cargo registry + target
+        uses: Swatinem/rust-cache@eedcf2fb1c22f010a0eb66b92f378c110977f266 # v2
+        with:
+          shared-key: portable
+          cache-on-failure: true
+
+      # Warm the cache up front so the actual build doesn't stall on a
+      # transient registry/git fetch mid-compile.
+      - name: Pre-fetch dependencies
+        run: cargo fetch --locked
+
+      # Windows needs nothing extra: gpui links the Windows SDK
+      # DirectX libs and rusqlite compiles bundled SQLite via cc.
+      - name: Build release exe
+        run: cargo build --release --locked
+
+      # The portable package is the exe alone, so the "no missing
+      # files" check is: the binary must exist and be a plausible size
+      # (the app is tens of MB; anything under 1 MB is not a real build).
+      - name: Verify binary
+        shell: pwsh
+        run: |
+          $exe = Get-Item "target/release/zorite.exe" -ErrorAction SilentlyContinue
+          if (-not $exe) {
+            Write-Host "::error::zorite.exe not found — the build produced no binary"
+            exit 1
+          }
+          if ($exe.Length -lt 1MB) {
+            Write-Host "::error::zorite.exe is only $($exe.Length) bytes — suspiciously small"
+            exit 1
+          }
+          Write-Host "zorite.exe ok: $($exe.Length) bytes"
+
+      # Single-layer package: Compress-Archive writes the zip once and
+      # upload-artifact uploads that same zip as the artifact body —
+      # no zip-inside-a-zip. The artifact download IS this zip.
+      - name: Stage portable zip
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force release-artifacts | Out-Null
+          Compress-Archive `
+            -Path "target/release/zorite.exe" `
+            -DestinationPath "release-artifacts/Zorite-Windows-x64-portable.zip"
+
+      # Re-open the zip and assert its contents, so the artifact can't
+      # silently ship an empty or truncated package.
+      - name: Verify zip contents
+        shell: pwsh
+        run: |
+          Add-Type -AssemblyName System.IO.Compression.FileSystem
+          $zipPath = "release-artifacts/Zorite-Windows-x64-portable.zip"
+          $zip = [System.IO.Compression.ZipFile]::OpenRead($zipPath)
+          try {
+            if ($zip.Entries.Count -ne 1) {
+              Write-Host "::error::zip contains $($zip.Entries.Count) entries, expected exactly 1 (zorite.exe)"
+              exit 1
+            }
+            $entry = $zip.Entries[0]
+            if ($entry.FullName -ne 'zorite.exe') {
+              Write-Host "::error::unexpected zip entry: $($entry.FullName), expected zorite.exe"
+              exit 1
+            }
+            if ($entry.Length -lt 1MB) {
+              Write-Host "::error::zorite.exe inside zip is only $($entry.Length) bytes — suspiciously small"
+              exit 1
+            }
+            Write-Host "zip ok: 1 entry (zorite.exe, $($entry.Length) bytes)"
+          } finally {
+            $zip.Dispose()
+          }
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: Zorite-Windows-x64-portable
+          path: release-artifacts/*.zip
+          if-no-files-found: error
+          retention-days: 7
