@@ -889,7 +889,7 @@ impl AppView {
             pdf_quality: DEFAULT_PDF_QUALITY,
             list_indent: DEFAULT_LIST_INDENT,
             text_size: DEFAULT_TEXT_SIZE,
-            check_updates: true,
+            check_updates: false,
             include_prerelease: false,
             wysiwyg: true,
             line_numbers: false,
@@ -1079,7 +1079,7 @@ impl AppView {
             .db
             .get_setting("check_updates")
             .map(|v| v != "0")
-            .unwrap_or(true);
+            .unwrap_or(false);
         this.include_prerelease = this
             .db
             .get_setting("include_prerelease")

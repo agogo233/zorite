@@ -64,17 +64,17 @@ pub fn read_language(path: &Path) -> Option<String> {
 
 /// Read the update-check preferences from a database file, read-only. Used by
 /// the boot check before the app's main DB handle is wired. Defaults:
-/// auto-check on, pre-releases off. Best-effort — defaults if unreadable.
+/// auto-check off, pre-releases off. Best-effort — defaults if unreadable.
 pub fn read_update_prefs(path: &Path) -> (bool, bool) {
     let Ok(conn) = Connection::open_with_flags(
         path,
         OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX,
     ) else {
-        return (true, false);
+        return (false, false);
     };
     let check = read_setting(&conn, "check_updates")
         .map(|v| v != "0")
-        .unwrap_or(true);
+        .unwrap_or(false);
     let prerelease = read_setting(&conn, "include_prerelease")
         .map(|v| v == "1")
         .unwrap_or(false);
