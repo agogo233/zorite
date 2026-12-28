@@ -259,6 +259,10 @@ pub struct PageEditor {
     /// Plain-text mentions of this page's title that aren't `[[linked]]` yet
     /// (the "Unlinked References" panel; refreshed with `backlinks`).
     pub unlinked: Vec<Backlink>,
+    /// Heading outline for the right-hand panel; refreshed on `Changed`.
+    pub outline: Vec<crate::ui::outline::Heading>,
+    /// Index into `outline` of the heading the caret/last jump sits in.
+    pub outline_active: Option<usize>,
 }
 
 /// An in-progress image resize drag (dragging the corner handle of a rendered
@@ -448,6 +452,11 @@ pub struct AppView {
     editing_day: Option<String>,
     /// Whether the single-page editor is in edit (raw) vs reading mode.
     page_editing: bool,
+    /// Show the page outline panel by default (Settings → Markdown); persisted.
+    page_outline: bool,
+    /// Per-page outline panel overrides (session-only); a page without an
+    /// entry falls back to `page_outline`.
+    outline_overrides: HashMap<i64, bool>,
 
     // Journal feed.
     pub loaded_days: usize,
@@ -895,6 +904,8 @@ impl AppView {
             line_numbers: false,
             editing_day: None,
             page_editing: false,
+            page_outline: false,
+            outline_overrides: HashMap::new(),
             loaded_days: 0,
             day_editors: HashMap::new(),
             image_drag: None,
@@ -1093,6 +1104,11 @@ impl AppView {
         this.line_numbers = this
             .db
             .get_setting("line_numbers")
+            .map(|v| v == "1")
+            .unwrap_or(false);
+        this.page_outline = this
+            .db
+            .get_setting("page_outline")
             .map(|v| v == "1")
             .unwrap_or(false);
         this.sidebar_right = this
@@ -2141,6 +2157,7 @@ impl AppView {
                     }
                     this.update_slash(SlashTarget::Page(pid), cx);
                     this.schedule_spellcheck(st.clone(), cx);
+                    this.refresh_page_outline(pid, st, cx);
                 }
                 EditorEvent::OpenLink(src) => {
                     // An http(s) url opens externally (like the reading view);
@@ -2155,7 +2172,9 @@ impl AppView {
                     this.open_page_title(title, window, cx);
                 }
                 EditorEvent::SelectionChanged => {
-                    this.scroll_caret_into_view(st, &this.page_scroll, cx)
+                    this.scroll_caret_into_view(st, &this.page_scroll, cx);
+                    let caret = st.read(cx).cursor();
+                    this.update_outline_active(caret, cx);
                 }
                 EditorEvent::EditMath {
                     range,
@@ -2275,6 +2294,7 @@ impl AppView {
             },
         );
 
+        let outline = crate::ui::outline::scan(&page_content);
         self.page_editor = Some(PageEditor {
             id: pid,
             title: page.title,
@@ -2290,6 +2310,8 @@ impl AppView {
             _alias_sub: alias_sub,
             backlinks,
             unlinked,
+            outline,
+            outline_active: None,
         });
         self.page_editing = false;
     }
@@ -5616,6 +5638,58 @@ impl AppView {
         self.page_editing
     }
 
+    /// Jump to the `index`-th outline heading, entering edit mode with the
+    /// caret on its line (the same path as a `[[Note#Heading]]` link).
+    pub fn jump_to_outline(
+        &mut self,
+        index: usize,
+        offset: usize,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(pe) = self.page_editor.as_mut() {
+            pe.outline_active = (index < pe.outline.len()).then_some(index);
+        }
+        self.edit_page_at_offset(offset, px(160.0), window, cx);
+    }
+
+    /// Rescan the open page's outline after an edit and re-seat the active row
+    /// on the caret's heading.
+    fn refresh_page_outline(
+        &mut self,
+        pid: i64,
+        editor: &Entity<EditorState>,
+        cx: &mut Context<Self>,
+    ) {
+        let text = editor.read(cx).text().to_string();
+        let caret = editor.read(cx).cursor();
+        let Some(pe) = self.page_editor.as_mut() else {
+            return;
+        };
+        if pe.id != pid {
+            return;
+        }
+        let outline = crate::ui::outline::scan(&text);
+        let active = crate::ui::outline::active_index(&outline, caret);
+        if pe.outline != outline || pe.outline_active != active {
+            pe.outline = outline;
+            pe.outline_active = active;
+            cx.notify();
+        }
+    }
+
+    /// Move the highlight to the heading containing byte `offset`.
+    fn update_outline_active(&mut self, offset: usize, cx: &mut Context<Self>) {
+        let Some(pe) = self.page_editor.as_mut() else {
+            return;
+        };
+        let active = crate::ui::outline::active_index(&pe.outline, offset);
+        if pe.outline_active != active {
+            pe.outline_active = active;
+            cx.notify();
+        }
+    }
+
     pub fn theme_mode(&self) -> theme::Mode {
         self.mode
     }
@@ -6059,6 +6133,37 @@ impl AppView {
                 .set_setting("line_numbers", if on { "1" } else { "0" });
             cx.notify();
         }
+    }
+
+    pub fn page_outline(&self) -> bool {
+        self.page_outline
+    }
+
+    /// Toggle the page outline panel default (Settings → Markdown); persisted.
+    pub fn set_page_outline(&mut self, on: bool, cx: &mut Context<Self>) {
+        if self.page_outline != on {
+            self.page_outline = on;
+            let _ = self
+                .db
+                .set_setting("page_outline", if on { "1" } else { "0" });
+            cx.notify();
+        }
+    }
+
+    /// Whether the outline panel shows for `page_id`: its per-page override,
+    /// else the settings default.
+    pub fn outline_shown(&self, page_id: i64) -> bool {
+        self.outline_overrides
+            .get(&page_id)
+            .copied()
+            .unwrap_or(self.page_outline)
+    }
+
+    /// Flip the outline panel for one page (the ≡ button); session-only.
+    pub fn toggle_outline(&mut self, page_id: i64, cx: &mut Context<Self>) {
+        let shown = !self.outline_shown(page_id);
+        self.outline_overrides.insert(page_id, shown);
+        cx.notify();
     }
 
     /// Toggle WYSIWYG live-preview editing; persists, then re-applies to every

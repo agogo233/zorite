@@ -100,3 +100,58 @@ fn five_clicks_on_the_journal_tab_open_the_game(cx: &mut TestAppContext) {
     cx.simulate_click(tab.center(), gpui::Modifiers::default());
     assert!(cx.update(|_, cx| app.read(cx).game.is_some()));
 }
+
+#[gpui::test]
+fn page_outline_scans_headings_and_jumps_to_one(cx: &mut TestAppContext) {
+    let _serial = serial();
+    let (app, cx) = boot(cx);
+
+    // Seed a page with two headings, then open it so its editor comes up.
+    let page_id = cx.update(|_, cx| {
+        let page = app.read(cx).db.get_or_create_page("Outline Test").unwrap();
+        app.read(cx)
+            .db
+            .set_page_content(page.id, "# One\n\nbody\n\n## Two\n")
+            .unwrap();
+        page.id
+    });
+    cx.update(|window, cx| {
+        app.update(cx, |a, cx| a.open_page_id(page_id, window, cx));
+    });
+    cx.run_until_parked();
+
+    let headings = cx.update(|_, cx| {
+        app.read(cx)
+            .page_editor
+            .as_ref()
+            .map(|pe| pe.outline.clone())
+            .unwrap_or_default()
+    });
+    assert_eq!(
+        headings.iter().map(|h| h.text.as_str()).collect::<Vec<_>>(),
+        ["One", "Two"]
+    );
+
+    // The ≡ button flips this page's panel (the settings default starts off).
+    cx.update(|_, cx| {
+        assert!(!app.read(cx).outline_shown(page_id));
+        app.update(cx, |a, cx| a.toggle_outline(page_id, cx));
+        assert!(app.read(cx).outline_shown(page_id));
+    });
+
+    // Jumping to a row enters edit mode with the caret on that heading line
+    // (the handler the row's click runs).
+    let second = headings[1].offset;
+    cx.update(|window, cx| {
+        app.update(cx, |a, cx| a.jump_to_outline(1, second, window, cx));
+    });
+    cx.run_until_parked();
+    cx.update(|_, cx| {
+        let a = app.read(cx);
+        let pe = a.page_editor.as_ref().expect("the page editor is open");
+        assert!(a.is_page_editing(), "jumping enters edit mode");
+        assert_eq!(pe.state.read(cx).cursor(), second);
+        assert_eq!(pe.outline_active, Some(1));
+        let _ = a.db.delete_page(page_id);
+    });
+}

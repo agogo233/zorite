@@ -127,6 +127,7 @@ settings:
     wysiwyg: WYSIWYG editing
     list_indent: List indentation
     autolink: Auto-link page titles
+    outline: Page outline
     application: Application
     editing: Editing
     wb_tools: Whiteboard tools
@@ -160,6 +161,7 @@ settings:
     wysiwyg: "On shows formatting (bold, headings, links) inline as you type. Off edits plain Markdown and shows the rendered page on Esc."
     list_indent: "Spaces per nesting level for Tab and bullet nesting. Editing and the rendered view use the same width, so they line up."
     autolink: "Typing a word or phrase that matches an existing page's title wraps it as a [[wiki-link]] when you finish the word. Undo reverts a wrap."
+    outline: "Show a heading outline panel on the right of pages when they have headings. The ≡ button in the page's top-right corner toggles it for that page."
     application: "App-wide commands - they work anywhere. ⌘ on macOS, Ctrl on Windows and Linux."
     editing: "The slash menu and text shortcuts, while a note is focused."
     wb_tools: "Press a letter to pick a tool while a board is focused."
@@ -231,6 +233,7 @@ settings:
   item:
     enabled: Enable
     show_gutter: Show gutter
+    show_outline: Show page outline
     dock_right: Dock on the right
     theme: Theme
     mode: Mode
@@ -559,6 +562,7 @@ page_view:
   linked_refs: "LINKED REFERENCES (%{count})"
   unlinked_refs: "UNLINKED REFERENCES (%{count})"
   linked_refs_panel: "Linked references (%{count})"
+  outline: OUTLINE
 ctx:
   cut: Cut
   copy: Copy

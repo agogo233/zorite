@@ -1705,6 +1705,14 @@ impl SettingsView {
             false,
             weak,
         );
+        let page_outline = switch_item(
+            "settings.item.show_outline",
+            app,
+            |a| a.page_outline(),
+            |a, on, cx| a.set_page_outline(on, cx),
+            false,
+            weak,
+        );
         SettingPage::new(t!("settings.nav.markdown").into_owned()).groups([
             card(
                 "settings.section.wysiwyg",
@@ -1720,6 +1728,11 @@ impl SettingsView {
                 "settings.section.autolink",
                 "settings.desc.autolink",
                 vec![auto_link],
+            ),
+            card(
+                "settings.section.outline",
+                "settings.desc.outline",
+                vec![page_outline],
             ),
         ])
     }

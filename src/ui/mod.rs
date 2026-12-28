@@ -12,6 +12,7 @@ pub mod links;
 pub mod math;
 pub mod mermaid;
 pub mod month_cal;
+pub mod outline;
 pub mod page_view;
 pub mod properties_page;
 pub mod property_editor;

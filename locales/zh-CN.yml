@@ -127,6 +127,7 @@ settings:
     wysiwyg: WYSIWYG 编辑
     list_indent: 列表缩进
     autolink: 自动链接页面标题
+    outline: 页面大纲
     application: 应用程序
     editing: 编辑
     wb_tools: 白板工具
@@ -160,6 +161,7 @@ settings:
     wysiwyg: "开启时在输入时内联显示格式（粗体、标题、链接）。关闭时编辑纯 Markdown 并在按 Esc 时显示渲染后的页面。"
     list_indent: "Tab 和项目符号嵌套每级缩进的空格数。编辑和渲染视图使用相同宽度，因此它们会对齐。"
     autolink: "输入与现有页面标题匹配的词或短语时，会在您完成输入后将其包裹为 [[wiki-link]]。撤销可还原包裹。"
+    outline: "当页面包含标题时，在页面右侧显示标题大纲面板。页面右上角的 ≡ 按钮可切换当前页面的显示状态。"
     application: "应用全局命令——可在任何地方使用。macOS 上为 ⌘，Windows 和 Linux 上为 Ctrl。"
     editing: "在笔记获得焦点时的斜杠菜单和文本快捷键。"
     wb_tools: "在白板获得焦点时按字母键选择工具。"
@@ -231,6 +233,7 @@ settings:
   item:
     enabled: 启用
     show_gutter: 显示行号栏
+    show_outline: 显示页面大纲
     dock_right: 停靠在右侧
     theme: 主题
     mode: 模式
@@ -559,6 +562,7 @@ page_view:
   linked_refs: "链接引用（%{count}）"
   unlinked_refs: "未链接引用（%{count}）"
   linked_refs_panel: "链接引用（%{count}）"
+  outline: 大纲
 ctx:
   cut: 剪切
   copy: 复制
