@@ -171,6 +171,7 @@ pub fn render(app: &AppView, cx: &mut Context<AppView>) -> impl IntoElement {
                 )
                 .when(show_outline, |d| {
                     d.child(crate::ui::outline::panel(
+                        &app.outline_scroll,
                         &pe.outline,
                         pe.outline_active,
                         cx,

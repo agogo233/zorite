@@ -720,6 +720,9 @@ pub struct AppView {
     /// back keeps the scroll position.
     pub all_pages_scroll: ScrollHandle,
     pub md_block_scroll: ScrollHandle,
+    /// The page outline panel's scroll; a single handle like `page_scroll`,
+    /// shared across pages (the panel is one instance swapped per tab).
+    pub outline_scroll: ScrollHandle,
 
     _subs: Vec<Subscription>,
     pub focus_handle: FocusHandle,
@@ -1001,6 +1004,7 @@ impl AppView {
             page_scroll: ScrollHandle::new(),
             all_pages_scroll: ScrollHandle::new(),
             md_block_scroll: ScrollHandle::new(),
+            outline_scroll: ScrollHandle::new(),
             _subs: vec![
                 search_sub,
                 doc_sub,

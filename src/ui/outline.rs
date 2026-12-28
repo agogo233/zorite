@@ -2,9 +2,10 @@
 //! text and the TOC panel rendered beside a page.
 
 use gpui::{
-    ClickEvent, Context, InteractiveElement, IntoElement, ParentElement,
+    ClickEvent, Context, InteractiveElement, IntoElement, ParentElement, ScrollHandle,
     StatefulInteractiveElement, Styled, div, prelude::FluentBuilder as _, px,
 };
+use gpui_component::scroll::Scrollbar;
 use rust_i18n::t;
 
 use crate::app::AppView;
@@ -138,67 +139,86 @@ fn strip_attributes(s: &str) -> &str {
 }
 
 /// The right-hand outline column: one clickable row per heading, indented by
-/// depth, with the caret's current heading highlighted.
+/// depth, with the caret's current heading highlighted. The scrollbar hangs
+/// over the list's right edge, like the page's own.
 pub fn panel(
+    scroll: &ScrollHandle,
     headings: &[Heading],
     active: Option<usize>,
     cx: &mut Context<AppView>,
 ) -> impl IntoElement {
     div()
-        .id("page-outline-scroll")
+        .relative()
         .flex_shrink_0()
         .w(px(280.0))
         .h_full()
         .border_l_1()
         .border_color(theme::border_subtle())
         .bg(theme::bg_sidebar())
-        .overflow_y_scroll()
-        .p(px(12.0))
-        .flex()
-        .flex_col()
-        .gap(px(2.0))
         .child(
             div()
-                .pb_1()
-                .text_size(px(11.0))
-                .text_color(theme::text_tertiary())
-                .child(t!("page_view.outline")),
-        )
-        .children(headings.iter().enumerate().map(|(i, h)| {
-            let offset = h.offset;
-            let indent = 10.0 + f32::from(h.level.saturating_sub(1)) * 14.0;
-            div()
-                .id(("outline-row", i))
+                .id("page-outline-scroll")
+                .size_full()
+                .overflow_y_scroll()
+                .track_scroll(scroll)
+                .p(px(12.0))
                 .flex()
-                .items_center()
-                .w_full()
-                .pl(px(indent))
-                .pr(px(8.0))
-                .py(px(4.0))
-                .rounded(px(5.0))
-                .cursor_pointer()
-                .when(active == Some(i), |d| d.bg(theme::accent_tint()))
-                .hover(|h| h.bg(theme::hover()))
-                .on_click(
-                    cx.listener(move |this: &mut AppView, _: &ClickEvent, window, cx| {
-                        cx.stop_propagation();
-                        this.jump_to_outline(i, offset, window, cx);
-                    }),
-                )
+                .flex_col()
+                .gap(px(2.0))
                 .child(
                     div()
-                        .flex_1()
-                        .min_w_0()
-                        .truncate()
-                        .text_size(px(13.0))
-                        .text_color(if active == Some(i) {
-                            theme::accent()
-                        } else {
-                            theme::text_secondary()
-                        })
-                        .child(h.text.clone()),
+                        .pb_1()
+                        .text_size(px(11.0))
+                        .text_color(theme::text_tertiary())
+                        .child(t!("page_view.outline")),
                 )
-        }))
+                .children(headings.iter().enumerate().map(|(i, h)| {
+                    let offset = h.offset;
+                    let indent = 10.0 + f32::from(h.level.saturating_sub(1)) * 14.0;
+                    div()
+                        .id(("outline-row", i))
+                        .flex()
+                        .items_center()
+                        .w_full()
+                        .pl(px(indent))
+                        .pr(px(8.0))
+                        .py(px(4.0))
+                        .rounded(px(5.0))
+                        .cursor_pointer()
+                        .when(active == Some(i), |d| d.bg(theme::accent_tint()))
+                        .hover(|h| h.bg(theme::hover()))
+                        .on_click(cx.listener(
+                            move |this: &mut AppView, _: &ClickEvent, window, cx| {
+                                cx.stop_propagation();
+                                this.jump_to_outline(i, offset, window, cx);
+                            },
+                        ))
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .truncate()
+                                .text_size(px(13.0))
+                                .text_color(if active == Some(i) {
+                                    theme::accent()
+                                } else {
+                                    theme::text_secondary()
+                                })
+                                .child(h.text.clone()),
+                        )
+                })),
+        )
+        // A visible scrollbar over the outline's right edge (same overlay as
+        // the page's).
+        .child(
+            div()
+                .absolute()
+                .top_0()
+                .left_0()
+                .right_0()
+                .bottom_0()
+                .child(Scrollbar::vertical(scroll).id("outline-scrollbar")),
+        )
 }
 
 #[cfg(test)]
