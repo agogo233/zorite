@@ -165,10 +165,12 @@ fn relaunch_without_open_tabs_reopens_the_last_viewed_page(cx: &mut TestAppConte
     // The data dir is shared by every test in this process: wipe the DB
     // setting AND the in-memory recent list (loaded by `AppView::new`) so a
     // preceding test's page can't leak into the CSV this test asserts on.
-    app.update(|a, _cx| {
-        let _ = a.db.set_setting("recent_pages", "");
-        a.recent_pages.clear();
-        crate::paths::clear_open_tabs();
+    cx.update(|_, cx| {
+        app.update(cx, |a, _cx| {
+            let _ = a.db.set_setting("recent_pages", "");
+            a.recent_pages.clear();
+            crate::paths::clear_open_tabs();
+        });
     });
 
     // View two pages: A first, then B — B is now the most recently viewed.
@@ -203,11 +205,14 @@ fn relaunch_without_open_tabs_reopens_the_last_viewed_page(cx: &mut TestAppConte
 
     // Simulate the relaunch: a fresh view restores its tabs with the sidecar
     // cleared, exactly like `main::open_main_window` does.
-    let (app2, _) = cx.add_window_view(|window, cx| {
+    let mut app2 = None;
+    let (_root2, _) = cx.add_window_view(|window, cx| {
         let view = cx.new(|cx| AppView::new(window, cx));
         view.update(cx, |this, cx| this.restore_open_tabs(None, window, cx));
+        app2 = Some(view.clone());
         Root::new(view, window, cx)
     });
+    let app2 = app2.expect("the window builder ran");
     cx.run_until_parked();
     cx.update(|_, cx| {
         let a = app2.read(cx);
