@@ -1809,10 +1809,6 @@ impl AppView {
     }
 
     fn open_page_foreground(&mut self, page: Page, window: &mut Window, cx: &mut Context<Self>) {
-        // Viewing a named page bumps it to the top of the sidebar's recent list.
-        if !page.is_journal {
-            self.record_recent(page.id);
-        }
         if let Some(ix) = self.tab_index_for(page.id) {
             self.activate_tab(ix, window, cx);
         } else {
@@ -1841,6 +1837,7 @@ impl AppView {
                 .then(crate::paths::load_open_tabs)
                 .flatten()
         }) else {
+            self.reopen_last_page(window, cx);
             return;
         };
         let mut active = 0usize;
@@ -1896,6 +1893,27 @@ impl AppView {
         // Land on the saved tab (open_pdf/open_whiteboard activated as they
         // went); an out-of-range index falls back to the journal.
         self.activate_tab(active.min(self.tabs.len() - 1), window, cx);
+    }
+
+    /// With "Open tabs" off, land on the most recently viewed named page
+    /// instead of the pinned journal (deleted pages are skipped). No
+    /// recorded view — a first launch — stays on the journal.
+    fn reopen_last_page(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        // Strictly the `recent_pages` setting — no `recent_page_ids` fallback:
+        // a page the user merely *edited* was not the one they were last on.
+        let ids: Vec<i64> = self
+            .db
+            .get_setting("recent_pages")
+            .map(|s| s.split(',').filter_map(|x| x.trim().parse().ok()).collect())
+            .unwrap_or_default();
+        for id in ids {
+            if let Ok(Some(page)) = self.db.get_page(id)
+                && !page.is_journal
+            {
+                self.open_page_id(id, window, cx);
+                return;
+            }
+        }
     }
 
     /// Open a page in a **background** tab without leaving the current one
@@ -2108,6 +2126,13 @@ impl AppView {
             }
         };
         let pid = page.id;
+        // Activating a page tab bumps it to the top of the sidebar's recent
+        // list; journal days are pinned in the feed and stay out. This is the
+        // record point for activation, so `reopen_last_page` restores the last
+        // page the user actually stopped on.
+        if !page.is_journal {
+            self.record_recent(pid);
+        }
         let page_content = self.to_frontend_refs(&page.content);
         let state = make_editor(
             &page_content,

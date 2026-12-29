@@ -155,3 +155,74 @@ fn page_outline_scans_headings_and_jumps_to_one(cx: &mut TestAppContext) {
         let _ = a.db.delete_page(page_id);
     });
 }
+
+// The boot above shares this process's one data dir; keep the "Open tabs"
+// sidecar off so `restore_open_tabs` exercises the last-page fallback.
+#[gpui::test]
+fn relaunch_without_open_tabs_reopens_the_last_viewed_page(cx: &mut TestAppContext) {
+    let _serial = serial();
+    let (app, cx) = boot(cx);
+    // The data dir is shared by every test in this process: wipe the DB
+    // setting AND the in-memory recent list (loaded by `AppView::new`) so a
+    // preceding test's page can't leak into the CSV this test asserts on.
+    app.update(|a, _cx| {
+        let _ = a.db.set_setting("recent_pages", "");
+        a.recent_pages.clear();
+        crate::paths::clear_open_tabs();
+    });
+
+    // View two pages: A first, then B — B is now the most recently viewed.
+    let (a_id, b_id) = cx.update(|_, cx| {
+        let a = app
+            .read(cx)
+            .db
+            .get_or_create_page("Relaunch A")
+            .unwrap();
+        let b = app
+            .read(cx)
+            .db
+            .get_or_create_page("Relaunch B")
+            .unwrap();
+        (a.id, b.id)
+    });
+    cx.update(|window, cx| {
+        app.update(cx, |a, cx| {
+            a.open_page_id(a_id, window, cx);
+            a.open_page_id(b_id, window, cx);
+        });
+    });
+    cx.run_until_parked();
+    cx.update(|_, cx| {
+        let a = app.read(cx);
+        assert_eq!(
+            a.db.get_setting("recent_pages"),
+            Some(format!("{b_id},{a_id}")),
+            "the last-viewed page leads the recent list"
+        );
+    });
+
+    // Simulate the relaunch: a fresh view restores its tabs with the sidecar
+    // cleared, exactly like `main::open_main_window` does.
+    let (app2, _) = cx.add_window_view(|window, cx| {
+        let view = cx.new(|cx| AppView::new(window, cx));
+        view.update(cx, |this, cx| this.restore_open_tabs(None, window, cx));
+        Root::new(view, window, cx)
+    });
+    cx.run_until_parked();
+    cx.update(|_, cx| {
+        let a = app2.read(cx);
+        assert_eq!(
+            a.active, 1,
+            "the last-viewed page is the active tab"
+        );
+        assert!(matches!(
+            a.tabs[a.active].kind,
+            TabKind::Page(id) if id == b_id
+        ));
+        for id in [a_id, b_id] {
+            let _ = a.db.delete_page(id);
+        }
+        // Leave the shared data dir as the other tests found it.
+        let _ = a.db.set_setting("recent_pages", "");
+    });
+}
