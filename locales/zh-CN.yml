@@ -392,6 +392,8 @@ dialogs:
   cant_rename: "无法重命名"
 
 app_err:
+  portable_relocated_title: "你原来的笔记本在别处"
+  portable_relocated_body: "这份随身版以全新空白笔记本启动。你原来的笔记本仍在 %{dir} ——到 设置 → 数据位置 选择该文件夹即可继续使用。"
   page_title_placeholder: "页面名称…"
   search_placeholder: "搜索…"
   journal_tab: 日志

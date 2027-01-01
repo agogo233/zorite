@@ -392,6 +392,8 @@ dialogs:
   cant_rename: "Can’t rename"
 
 app_err:
+  portable_relocated_title: "Your previous notebook is elsewhere"
+  portable_relocated_body: "This portable copy started with an empty notebook. Your previous notebook is still at %{dir} — open Settings → Data location and choose that folder to keep using it."
   page_title_placeholder: "Page name…"
   search_placeholder: "Search…"
   journal_tab: Journal

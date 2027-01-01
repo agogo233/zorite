@@ -472,6 +472,9 @@ pub(crate) fn open_main_window(cx: &mut App) -> Task<()> {
             // Reopen the saved tab set (Settings → General → Remember window →
             // Open tabs) — also marks this window as the one that persists it.
             view.update(cx, |this, cx| this.restore_open_tabs(held_tabs, window, cx));
+            view.update(cx, |this, cx| {
+                this.notice_relocated_portable_data(window, cx)
+            });
             AppView::register_window(&view, window, cx);
             cx.new(|cx| Root::new(view, window, cx))
         },

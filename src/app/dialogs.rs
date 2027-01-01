@@ -641,6 +641,41 @@ impl AppView {
         });
     }
 
+    /// One-time heads-up on a pristine portable launch when the install it
+    /// replaces had relocated its notebook elsewhere: that notebook can't be
+    /// carried over, so name where it still is instead of opening what looks
+    /// like an empty (lost) one. Shown once; the choice stays in Settings.
+    pub(crate) fn notice_relocated_portable_data(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.db.get_setting("portable_relocated_notice").as_deref() == Some("1") {
+            return;
+        }
+        let Some(dir) = crate::paths::portable_relocated_data_dir() else {
+            return;
+        };
+        // Mark seen only on success — a failed write retries next launch.
+        if self
+            .db
+            .set_setting("portable_relocated_notice", "1")
+            .is_err()
+        {
+            return;
+        }
+        self.show_error_dialog(
+            t!("app_err.portable_relocated_title"),
+            t!(
+                "app_err.portable_relocated_body",
+                dir = dir.display().to_string()
+            )
+            .into_owned(),
+            window,
+            cx,
+        );
+    }
+
     fn delete_page(&mut self, id: i64, window: &mut Window, cx: &mut Context<Self>) {
         // Read the day's date before the row goes, to drop its feed editor.
         let day = self
