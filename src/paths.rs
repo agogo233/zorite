@@ -60,7 +60,13 @@ fn portable_root() -> Option<PathBuf> {
     #[cfg(target_os = "windows")]
     {
         let dir = std::env::current_exe().ok()?.parent()?.to_path_buf();
-        dir.join("Zorite.portable").exists().then_some(dir)
+        // A read-only install folder (e.g. under Program Files) can't hold
+        // the data beside the exe; falling back to the OS profile beats
+        // running on an in-memory database. Probed once per process —
+        // `default_data_dir` is hit several times per boot.
+        static WRITABLE: OnceLock<bool> = OnceLock::new();
+        (dir.join("Zorite.portable").exists() && *WRITABLE.get_or_init(|| is_writable(&dir)))
+            .then_some(dir)
     }
     #[cfg(not(target_os = "windows"))]
     {
