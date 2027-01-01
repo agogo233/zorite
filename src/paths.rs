@@ -319,7 +319,11 @@ fn pointer_path() -> PathBuf {
 }
 
 fn read_pointer() -> Option<LocationPointer> {
-    let s = std::fs::read_to_string(pointer_path()).ok()?;
+    read_pointer_at(&pointer_path())
+}
+
+fn read_pointer_at(path: &Path) -> Option<LocationPointer> {
+    let s = std::fs::read_to_string(path).ok()?;
     serde_json::from_str(&s).ok()
 }
 
@@ -599,13 +603,16 @@ pub fn pending_migration() -> Option<(PathBuf, PathBuf, u64)> {
     {
         let target = PathBuf::from(p.dir.trim());
         let source = PathBuf::from(p.migrate_from.trim());
-        // Already populated, or nothing at the source → clear the flag, no move.
-        if target.join("zorite.db").exists() || !source.join("zorite.db").exists() {
+        // Nothing left to move (already populated, or the source is empty) →
+        // clear the flag. Otherwise (re)run the move: an interrupted one
+        // leaves the database at the target but the asset folders behind,
+        // and re-running skips entries that already moved.
+        let remaining = move_total_bytes(&source);
+        if remaining == 0 {
             p.migrate_from.clear();
             let _ = write_pointer(&p);
         } else {
-            let total = move_total_bytes(&source);
-            return Some((source, target, total));
+            return Some((source, target, remaining));
         }
     }
     // Portable first run: the install carries a `Zorite.portable` marker, so
@@ -615,9 +622,10 @@ pub fn pending_migration() -> Option<(PathBuf, PathBuf, u64)> {
     // first launch: the active dir is still the portable default (no
     // relocation in effect), and neither the data nor the location pointer
     // exists beside the exe yet; an install that has been used (data or
-    // settings present) never touches the profile copy. Keeping the move to
-    // a first launch also means a failed move settles to the source with no
-    // pointer to rewrite, so the next launch stays in portable mode.
+    // settings present) never touches the profile copy. The move is recorded
+    // in the pointer before it starts, so a failure settles back to the
+    // source data (never an empty target) and an interrupted launch retries
+    // through the Settings-scheduled path above.
     if is_default_location() && read_pointer().is_none() {
         let target = default_data_dir();
         let source = os_default_data_dir();
@@ -625,6 +633,29 @@ pub fn pending_migration() -> Option<(PathBuf, PathBuf, u64)> {
             && !target.join("zorite.db").exists()
             && source.join("zorite.db").exists()
         {
+            // Record the move ahead of time (carrying the previous install's
+            // notebook registry over — the pointer file itself never moves).
+            let mut notebooks = read_pointer_at(&source.join("data_location.json"))
+                .map(|p| p.notebooks)
+                .unwrap_or_default();
+            // The move relocates the source notebook — its registry entry
+            // follows the data (mirroring `set_location`).
+            for n in &mut notebooks {
+                if Path::new(&n.dir) == source {
+                    n.dir = target.to_string_lossy().into_owned();
+                }
+            }
+            let pointer = LocationPointer {
+                dir: target.to_string_lossy().into_owned(),
+                migrate_from: source.to_string_lossy().into_owned(),
+                notebooks,
+            };
+            if let Err(e) = write_pointer(&pointer) {
+                // Recording failed (disk full, lock) — attempt the move
+                // anyway: success lands in the default target with no pointer
+                // to settle, failure leaves the data at the source.
+                log::error!("could not record the portable data move: {e}");
+            }
             let total = move_total_bytes(&source);
             return Some((source, target, total));
         }
