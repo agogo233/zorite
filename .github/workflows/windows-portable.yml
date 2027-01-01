@@ -1,28 +1,32 @@
 name: Windows Portable
 
-# Builds a self-contained, portable Windows x64 zip of `zorite.exe` plus
-# the `Zorite.portable` marker that makes the app keep its data beside the
-# executable. zorite.exe is fully self-contained: icons, fonts, cursors, and
-# the i18n catalogs are all embedded at compile time (`include_*` /
-# rust_i18n), and runtime `fs` writes go to the user data dir — so the
-# package is the exe and one empty marker file.
+# Builds a self-contained, portable Windows x64 zip of `zorite.exe`, the
+# `Zorite.portable` marker that makes the app keep its data beside the
+# executable, and a short readme. zorite.exe is fully self-contained: icons,
+# fonts, cursors, and the i18n catalogs are all embedded at compile time
+# (`include_*` / rust_i18n), and runtime `fs` writes go to the user data dir.
 #
-# Triggered on every push to main and on demand via the Actions UI.
+# Triggered on pushes to main (docs/README-only pushes are skipped; locale
+# edits still build, since the catalogs compile into the exe) and on demand
+# via the Actions UI.
 on:
   push:
     branches:
       - main
+    paths-ignore:
+      - "docs/**"
+      - "**.md"
   workflow_dispatch:
 
 # Read-only: the build never writes back to the repo.
 permissions:
   contents: read
 
-# Queue, don't cancel: an in-flight artifact upload shouldn't be cut
-# short by a re-push to main — the artifact would be half-uploaded.
+# Cancel superseded runs: a re-push to main replaces the older build —
+# its artifact was never published, so nothing is lost by cancelling.
 concurrency:
   group: windows-portable-${{ github.ref }}
-  cancel-in-progress: false
+  cancel-in-progress: true
 
 # Fetch git deps (notably the large gpui/zed dependency) with the
 # system `git` instead of libgit2 — more robust against the slow /
@@ -33,7 +37,9 @@ env:
 
 jobs:
   build-win64:
-    runs-on: windows-latest
+    # Pinned (never `windows-latest`): a runner-image SDK bump silently
+    # broke this build once before; pinning makes upgrades deliberate.
+    runs-on: windows-2025
     steps:
       # `persist-credentials: false` — this job never pushes.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -77,8 +83,8 @@ jobs:
       - name: Build release exe
         run: cargo build --release --locked
 
-      # The portable package is the exe plus the marker, so the "no missing
-      # files" check is: the binary must exist and be a plausible size
+      # The portable package is the exe, the marker, and the readme, so the
+      # "no missing files" check is: the binary must exist and be a plausible size
       # (the app is tens of MB; anything under 1 MB is not a real build).
       - name: Verify binary
         shell: pwsh
@@ -105,8 +111,22 @@ jobs:
           # the exe, Zorite keeps its data beside the exe instead of in the
           # OS profile. Zero bytes — its presence is the whole signal.
           New-Item -ItemType File -Force release-artifacts/Zorite.portable | Out-Null
+          # Three lines a portable user needs, next to the exe so it is
+          # found even when the docs site is unreachable.
+          @'
+          Zorite portable (Windows x64)
+
+          - Your notebook data lives in the data folder beside zorite.exe (Zorite.portable is the marker that turns this on). Carry the whole folder and your notebook comes along.
+          - To go back to a regular install, delete Zorite.portable — the app then keeps data in your user profile (%APPDATA%\zorite).
+          - Coming from a regular install whose notebook sits in the standard folder (%APPDATA%\zorite)? On first launch it is moved beside the exe automatically.
+
+          随身版说明
+          - 你的笔记本数据保存在 zorite.exe 旁的 data 文件夹中（靠 Zorite.portable 标记文件开启）。整个文件夹带走，笔记本跟着走。
+          - 想改回常规安装：删掉 Zorite.portable 即可，软件会改用系统用户目录（%APPDATA%\zorite）保存数据。
+          - 从常规安装换过来（笔记本在标准位置）？首次启动时会自动搬到 exe 旁边。
+          '@ | Set-Content -Path "release-artifacts/readme.txt" -Encoding utf8
           Compress-Archive `
-            -Path "target/release/zorite.exe", "release-artifacts/Zorite.portable" `
+            -Path "target/release/zorite.exe", "release-artifacts/Zorite.portable", "release-artifacts/readme.txt" `
             -DestinationPath "release-artifacts/Zorite-Windows-x64-portable.zip"
 
       # Re-open the zip and assert its contents, so the artifact can't
@@ -118,12 +138,12 @@ jobs:
           $zipPath = "release-artifacts/Zorite-Windows-x64-portable.zip"
           $zip = [System.IO.Compression.ZipFile]::OpenRead($zipPath)
           try {
-            if ($zip.Entries.Count -ne 2) {
-              Write-Host "::error::zip contains $($zip.Entries.Count) entries, expected 2 (zorite.exe + Zorite.portable)"
+            if ($zip.Entries.Count -ne 3) {
+              Write-Host "::error::zip contains $($zip.Entries.Count) entries, expected 3 (zorite.exe + Zorite.portable + readme.txt)"
               exit 1
             }
             $names = $zip.Entries | ForEach-Object { $_.FullName }
-            foreach ($expected in @('zorite.exe', 'Zorite.portable')) {
+            foreach ($expected in @('zorite.exe', 'Zorite.portable', 'readme.txt')) {
               if ($names -notcontains $expected) {
                 Write-Host "::error::missing zip entry: $expected (has: $($names -join ', '))"
                 exit 1
