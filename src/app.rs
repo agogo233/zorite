@@ -2173,9 +2173,11 @@ impl AppView {
             move |this: &mut AppView, st, ev: &EditorEvent, window, cx| match ev {
                 EditorEvent::Changed => {
                     // Auto-pair may rewrite + save directly; otherwise save here.
-                    // Content only; link re-indexing happens on blur.
+                    // Content only; link re-indexing happens on blur. Either way
+                    // the outline refresh reuses the one text copy taken here.
+                    let value;
                     if !this.maybe_autopair(&SlashTarget::Page(pid), window, cx) {
-                        let value = st.read(cx).text().to_string();
+                        value = st.read(cx).text().to_string();
                         this.save_page_content(pid, &value, cx);
                         // Pick up a freshly-inserted image/mermaid/math reference, same
                         // as the journal day handler above.
@@ -2183,10 +2185,13 @@ impl AppView {
                         this.ensure_content_mermaid(&value, cx);
                         this.ensure_content_math(&value, cx);
                         this.ensure_content_embeds(&value, cx);
+                    } else {
+                        value = st.read(cx).text().to_string();
                     }
                     this.update_slash(SlashTarget::Page(pid), cx);
                     this.schedule_spellcheck(st.clone(), cx);
-                    this.refresh_page_outline(pid, st, cx);
+                    let caret = st.read(cx).cursor();
+                    this.refresh_page_outline(pid, &value, caret, cx);
                 }
                 EditorEvent::OpenLink(src) => {
                     // An http(s) url opens externally (like the reading view);
@@ -5684,21 +5689,14 @@ impl AppView {
 
     /// Rescan the open page's outline after an edit and re-seat the active row
     /// on the caret's heading.
-    fn refresh_page_outline(
-        &mut self,
-        pid: i64,
-        editor: &Entity<EditorState>,
-        cx: &mut Context<Self>,
-    ) {
-        let text = editor.read(cx).text().to_string();
-        let caret = editor.read(cx).cursor();
+    fn refresh_page_outline(&mut self, pid: i64, text: &str, caret: usize, cx: &mut Context<Self>) {
         let Some(pe) = self.page_editor.as_mut() else {
             return;
         };
         if pe.id != pid {
             return;
         }
-        let outline = crate::ui::outline::scan(&text);
+        let outline = crate::ui::outline::scan(text);
         let active = crate::ui::outline::active_index(&outline, caret);
         if pe.outline != outline || pe.outline_active != active {
             pe.outline = outline;
