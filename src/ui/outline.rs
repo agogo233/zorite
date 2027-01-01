@@ -33,19 +33,21 @@ pub fn scan(source: &str) -> Vec<Heading> {
         let start = line_off;
         line_off += line.len() + 1;
         let trimmed = line.trim_start();
+        let indent = line.len() - trimmed.len();
+        // ≥4-space indent is an indented code block — not a fence, not a heading.
+        let shallow = indent <= 3 && !line[..indent].contains('\t');
         if let Some((ch, len)) = fence {
             let run = trimmed.bytes().take_while(|&b| b == ch).count();
-            if run >= len && trimmed[run..].trim().is_empty() {
+            if shallow && run >= len && trimmed[run..].trim().is_empty() {
                 fence = None;
             }
             continue;
         }
-        if let Some((ch, len)) = fence_open(trimmed) {
+        if shallow && let Some((ch, len)) = fence_open(trimmed) {
             fence = Some((ch, len));
             continue;
         }
-        let indent = line.len() - trimmed.len();
-        let head = if indent <= 3 && !line[..indent].contains('\t') {
+        let head = if shallow {
             heading_level(trimmed).map(|l| (l, 0))
         } else {
             None
@@ -86,6 +88,11 @@ fn fence_open(line: &str) -> Option<(u8, usize)> {
         return None;
     }
     let n = line.bytes().take_while(|&b| b == ch).count();
+    // A backtick fence's info string may not contain backticks (CommonMark);
+    // tilde fences have no such restriction.
+    if ch == b'`' && line[n..].contains('`') {
+        return None;
+    }
     (n >= 3).then_some((ch, n))
 }
 
@@ -286,6 +293,27 @@ mod tests {
     #[test]
     fn anchor_only_heading_has_no_text() {
         assert!(scan("## ^id\n### \n").is_empty());
+    }
+
+    #[test]
+    fn indented_fence_is_code_not_a_fence() {
+        let hs = scan("    ```\n# Real\n    ```\n");
+        assert_eq!(hs.len(), 1);
+        assert_eq!(hs[0].text, "Real");
+    }
+
+    #[test]
+    fn deeply_indented_close_does_not_end_fence() {
+        let hs = scan("```\n# hidden\n    ```\n# also hidden\n```\n# After\n");
+        let texts: Vec<_> = hs.iter().map(|h| h.text.as_str()).collect();
+        assert_eq!(texts, ["After"]);
+    }
+
+    #[test]
+    fn backtick_info_string_is_not_a_fence() {
+        let hs = scan("```foo`bar\n# Heading\n");
+        assert_eq!(hs.len(), 1);
+        assert_eq!(hs[0].text, "Heading");
     }
 
     #[test]
