@@ -663,19 +663,45 @@ pub fn pending_migration() -> Option<(PathBuf, PathBuf, u64)> {
     None
 }
 
+/// On a pristine portable launch where the install it replaces had
+/// *relocated* its notebook away from the OS profile (a pointer there
+/// naming a directory that still holds the database, while the profile
+/// itself holds none), that directory — the first-run move in
+/// [`pending_migration`] can't carry it over, so the app points the user
+/// at it once instead of opening what looks like a lost notebook.
+pub fn portable_relocated_data_dir() -> Option<PathBuf> {
+    portable_root()?;
+    if read_pointer().is_some() || default_data_dir().join("zorite.db").exists() {
+        return None; // this install already has its own notebook
+    }
+    let os_dir = os_default_data_dir();
+    if os_dir.join("zorite.db").exists() {
+        return None; // the first-run move handles this case
+    }
+    let p = read_pointer_at(&os_dir.join("data_location.json"))?;
+    let dir = PathBuf::from(p.dir.trim());
+    (dir != os_dir && dir.join("zorite.db").exists()).then_some(dir)
+}
+
 /// Perform a scheduled move (from [`pending_migration`]), reporting byte
 /// progress through `progress`, then settle the pointer: cleared on success,
 /// reverted to the source on failure — so a launch never opens an empty target
-/// while the data still sits at the source. Marks `progress` finished when done.
-pub fn run_migration(source: &Path, target: &Path, progress: &MigrationProgress) {
-    match relocate(source, target, &progress.done) {
-        Ok(()) => settle_pointer(target),
+/// while the data still sits at the source. Marks `progress` finished when
+/// done and returns the directory the data settled in.
+pub fn run_migration(source: &Path, target: &Path, progress: &MigrationProgress) -> PathBuf {
+    let settled = match relocate(source, target, &progress.done) {
+        Ok(()) => {
+            settle_pointer(target);
+            target.to_path_buf()
+        }
         Err(e) => {
             log::error!("data move {source:?} -> {target:?} failed: {e}; keeping data in place");
             settle_pointer(source);
+            source.to_path_buf()
         }
-    }
+    };
     progress.finished.store(true, Ordering::Release);
+    settled
 }
 
 /// After a move settles, record `dir` as the location with the move flag

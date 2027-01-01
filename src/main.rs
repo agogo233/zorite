@@ -510,6 +510,21 @@ pub(crate) fn open_main_window(cx: &mut App) -> Task<()> {
 /// window. The move runs on a background thread; a timer ticks the bar and, once
 /// it finishes (and the window has shown briefly), opens the main window and
 /// closes the progress window.
+///
+/// After the move settles, this launch's resolved data dir may no longer match
+/// where the data ended up (it was cached before the move ran). Opening the
+/// main window then would land on an empty target, so bail out — the next
+/// launch resolves to the settled location.
+fn bail_if_settled_mismatch(settled: &std::path::Path) {
+    if settled != paths::data_dir().as_path() {
+        log::error!(
+            "data move settled at {settled:?} but this launch resolved {:?}; restart Zorite",
+            paths::data_dir()
+        );
+        std::process::exit(1);
+    }
+}
+
 fn start_migration(
     source: std::path::PathBuf,
     target: std::path::PathBuf,
@@ -572,15 +587,20 @@ fn start_migration(
         let Ok(pwin) = open.await else {
             // No progress window could open — do the move synchronously, then
             // open the main window.
-            paths::run_migration(&source, &target, &progress);
+            let settled = paths::run_migration(&source, &target, &progress);
+            bail_if_settled_mismatch(&settled);
             cx.update(open_main_or_unlock).await;
             return;
         };
 
         // Move on a background thread so the bar can animate while it runs.
+        let settled_slot = std::sync::Arc::new(std::sync::Mutex::new(None));
         {
             let progress = progress.clone();
-            std::thread::spawn(move || paths::run_migration(&source, &target, &progress));
+            let slot = settled_slot.clone();
+            std::thread::spawn(move || {
+                *slot.lock().unwrap() = Some(paths::run_migration(&source, &target, &progress));
+            });
         }
 
         // Tick the bar; once the move is done (and the window has shown for
@@ -594,9 +614,15 @@ fn start_migration(
             ticks += 1;
             view.update(cx, |_, cx| cx.notify());
             if progress.is_finished() && ticks >= 10 {
-                cx.update(open_main_or_unlock).await;
-                let _ = pwin.update(cx, |_, window, _| window.remove_window());
-                break;
+                // `finished` is set just before the thread stores the settled
+                // dir; if we land in that gap, tick once more.
+                let settled = settled_slot.lock().unwrap().clone();
+                if let Some(settled) = settled {
+                    bail_if_settled_mismatch(&settled);
+                    cx.update(open_main_or_unlock).await;
+                    let _ = pwin.update(cx, |_, window, _| window.remove_window());
+                    break;
+                }
             }
         }
     })
