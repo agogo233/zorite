@@ -1723,13 +1723,15 @@ impl AppView {
                 // anchor just opens the page.
                 let seat = (!page.is_journal)
                     .then(|| {
+                        // The editor works in frontend form (`[[Page#^id]]`
+                        // collapsed to `((id))`), so seat offsets must be
+                        // measured there, not in the stored text.
+                        let frontend = self.to_frontend_refs(&page.content);
                         block
-                            .and_then(|id| {
-                                zorite_markdown::syntax::find_block_line(&page.content, id)
-                            })
+                            .and_then(|id| zorite_markdown::syntax::find_block_line(&frontend, id))
                             .or_else(|| {
                                 heading.and_then(|h| {
-                                    zorite_markdown::syntax::find_heading_line(&page.content, h)
+                                    zorite_markdown::syntax::find_heading_line(&frontend, h)
                                 })
                             })
                     })
