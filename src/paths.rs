@@ -718,8 +718,21 @@ fn settle_pointer(dir: &Path) {
     let _ = write_pointer(&p);
 }
 
-/// Total size of the entries a move would carry — the `zorite.db*` files plus
-/// the asset folders — used to scale the progress bar.
+/// The small sidecar files a data move carries beside the database and the
+/// asset folders (see [`relocate`]). `.keychain-remember` is deliberately
+/// absent: it marks remember-me on *this* device and must not travel with
+/// the data.
+const SIDECAR_FILES: [&str; 6] = [
+    "notebook-name",
+    "cursor-theme",
+    "open-tabs",
+    "window-bounds",
+    "language",
+    "theme",
+];
+
+/// Total size of the entries a move would carry — the `zorite.db*` files, the
+/// sidecar files, and the asset folders — used to scale the progress bar.
 fn move_total_bytes(source: &Path) -> u64 {
     let mut total = 0;
     if let Ok(rd) = std::fs::read_dir(source) {
@@ -728,6 +741,9 @@ fn move_total_bytes(source: &Path) -> u64 {
                 total += entry_size(&e.path());
             }
         }
+    }
+    for f in SIDECAR_FILES {
+        total += entry_size(&source.join(f));
     }
     for dir in ["images", "pdf", "themes", "fonts", "cursors"] {
         let p = source.join(dir);
@@ -741,8 +757,8 @@ fn move_total_bytes(source: &Path) -> u64 {
 /// Move Zorite's managed data from `source` into `target`, rename-first with a
 /// cross-filesystem copy+remove fallback, adding copied bytes to `done`. Moves
 /// every `zorite.db*` file (the database, its `-wal`/`-shm` sidecars, the
-/// rollback journal, and any migration `.bak-*` backups), the `notebook-name`
-/// and `cursor-theme` sidecars, plus the `images/`, `pdf/`, `themes/`,
+/// rollback journal, and any migration `.bak-*` backups), the small sidecar
+/// files ([`SIDECAR_FILES`]), plus the `images/`, `pdf/`, `themes/`,
 /// `fonts/`, `cursors/` asset folders.
 /// Only those entries move, so unrelated files (and the pointer in the
 /// default dir) stay put.
@@ -753,9 +769,7 @@ fn relocate(source: &Path, target: &Path, done: &AtomicU64) -> std::io::Result<(
         let name = entry.file_name();
         // The db + sidecars, and the notebook's display-name sidecar.
         if name.to_string_lossy().starts_with("zorite.db")
-            || name == "notebook-name"
-            || name == "cursor-theme"
-            || name == "open-tabs"
+            || SIDECAR_FILES.iter().any(|s| name == *s)
         {
             move_path(&entry.path(), &target.join(&name), done)?;
         }
